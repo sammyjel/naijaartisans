@@ -84,6 +84,21 @@ function LeadInline({ side, onDone }) {
   );
 }
 
+// One id per browser tab, so the owner's n8n log can group a conversation's
+// messages together. Not tied to an account; gone when the tab closes.
+function chatSessionId() {
+  try {
+    let id = sessionStorage.getItem("na_chat_sid");
+    if (!id) {
+      id = "c" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+      sessionStorage.setItem("na_chat_sid", id);
+    }
+    return id;
+  } catch {
+    return "anon";
+  }
+}
+
 export default function ChatWidget() {
   const [open, setOpen] = useState(false);
   const [messages, setMessages] = useState([{ role: "assistant", content: GREETING }]);
@@ -108,7 +123,7 @@ export default function ChatWidget() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         // Send only role/content pairs the API expects.
-        body: JSON.stringify({ messages: next.map((m) => ({ role: m.role, content: m.content })) }),
+        body: JSON.stringify({ messages: next.map((m) => ({ role: m.role, content: m.content })), sessionId: chatSessionId(), page: window.location.pathname }),
       });
       const data = await res.json().catch(() => ({}));
       let reply = data.reply || "Sorry, I couldn't answer that. Try [posting a job free](/post-job).";

@@ -81,6 +81,42 @@ export async function POST(request) {
   }
   const lastUser = messages[messages.length - 1].content;
 
+  // ── n8n brain (owner's workflow) ──────────────────────────────────────────
+  // When N8N_CHAT_WEBHOOK_URL is set, the conversation goes to the owner's n8n
+  // workflow, which answers with its AI Agent AND logs every chat to a sheet.
+  // Contract:  POST { sessionId, message, history, page }  ->  { reply }
+  // Any failure (n8n down, slow, bad answer) falls through to the paths below,
+  // so the widget never goes silent because an automation broke.
+  const hook = (process.env.N8N_CHAT_WEBHOOK_URL || "").trim();
+  if (hook) {
+    try {
+      const res = await fetch(hook, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          ...(process.env.N8N_CHAT_SECRET ? { "x-chat-secret": process.env.N8N_CHAT_SECRET.trim() } : {}),
+        },
+        body: JSON.stringify({
+          sessionId: String(body.sessionId || "anon").slice(0, 64),
+          message: lastUser,
+          history: messages.slice(0, -1),
+          page: String(body.page || "").slice(0, 200),
+        }),
+        signal: AbortSignal.timeout(25000),
+      });
+      if (res.ok) {
+        const data = await res.json().catch(() => null);
+        const row = Array.isArray(data) ? data[0] : data;
+        const reply = String(row?.reply || row?.output || "").trim();
+        if (reply) return NextResponse.json({ reply: reply.slice(0, 4000), mode: "n8n" });
+      } else {
+        console.error("n8n chat webhook", res.status);
+      }
+    } catch (e) {
+      console.error("n8n chat webhook failed", e?.name || e);
+    }
+  }
+
   const key = (process.env.ANTHROPIC_API_KEY || "").trim();
   if (!key) {
     // No AI key configured yet — return the helpful scripted reply.
