@@ -88,6 +88,8 @@ export const BLOCKED_SITES = [
   "myjobmag.com", "hotnigerianjobs.com", "indeed.com", "linkedin.com",
   "glassdoor.com", "youtube.com", "pinterest.com", "amazon.com", "yelp.com",
   "servicemarket.com", "upwork.com", "fiverr.com", "wikipedia.org",
+  "jiji.com.gh", "jiji.co.ke", "justdial.com", "yelp.ca", "yelp.co.uk", "apps.apple.com",
+  "play.google.com", "checkatrade.com", "bark.com", "nextdoor.com",
 ];
 
 const TRACKING_PARAMS = /^(utm_.*|fbclid|gclid|igshid|ref|ref_src|s|t|si)$/i;
@@ -110,6 +112,16 @@ export function normalizeUrl(raw) {
   // twitter.com and x.com are the same posts.
   const h = host === "twitter.com" ? "x.com" : host;
   return `${h}${path}${qs}`.toLowerCase();
+}
+
+/** A Google redirect (google.com/goto?url=…, /url?q=…) hiding the real page. */
+export function isSearchRedirect(raw) {
+  try {
+    const u = new URL(String(raw));
+    return /(^|\.)google\.[a-z.]+$/i.test(u.hostname) && /^\/(goto|url)$/i.test(u.pathname);
+  } catch {
+    return false;
+  }
 }
 
 export function siteOf(raw) {

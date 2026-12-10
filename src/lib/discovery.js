@@ -24,6 +24,7 @@ import {
   normalizeUrl,
   siteOf,
   isBlockedSite,
+  isSearchRedirect,
   contentHash,
   parseResultDate,
   AI_SCHEMA,
@@ -96,6 +97,18 @@ async function mapLimit(items, limit, fn) {
   });
   await Promise.all(workers);
   return out;
+}
+
+/** Follows one Google redirect hop to the real page. Keeps the original on failure. */
+async function resolveLink(url) {
+  try {
+    const res = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(5000) });
+    const loc = res.headers.get("location");
+    if (res.status >= 300 && res.status < 400 && loc && /^https?:\/\//i.test(loc)) return loc;
+  } catch {
+    /* keep the original */
+  }
+  return url;
 }
 
 /** Serper search with two retries on 429/5xx. Returns organic results. */
@@ -224,7 +237,14 @@ export async function runDiscovery({ trigger }) {
     await setSetting("cursor", next);
     log(`searched ${stat.searchCalls}/${batch.length} phrases, ${found.length} results`);
 
-    // 2. Drop blocked sites, pages already stored, and repeats within this run.
+    // 2. Most Google results arrive as opaque google.com/goto redirects (seen on
+    //    the first live run, 2026-12-10): resolve them to the real page, or the
+    //    site reads "google.com" and the same post is never recognised twice.
+    await mapLimit(found, 8, async (r) => {
+      if (isSearchRedirect(r.link) && timeLeft() > 25000) r.link = await resolveLink(r.link);
+    });
+
+    // 3. Drop blocked sites, pages already stored, and repeats within this run.
     const fresh = new Map();
     for (const r of found) {
       const key = normalizeUrl(r.link);
@@ -237,7 +257,7 @@ export async function runDiscovery({ trigger }) {
     );
     stat.seenAgain = [...fresh.keys()].filter((k) => known.has(k)).length;
 
-    // 3. Store new pages: same text as something already stored → DUPLICATE.
+    // 4. Store new pages: same text as something already stored → DUPLICATE.
     for (const { r, key, site } of fresh.values()) {
       if (known.has(key)) continue;
       // The post text only: the same post copied elsewhere usually has a different page title.
@@ -263,7 +283,30 @@ export async function runDiscovery({ trigger }) {
       if (twin) stat.duplicateCount += 1;
     }
 
-    // 4. Sort everything PENDING (this run's and any left over), oldest first.
+    // 5. Rows stored before redirects were resolved: fix them before sorting.
+    const legacy = await prisma.discoveryOpportunity.findMany({
+      where: { status: "PENDING", sourceSite: { startsWith: "google." } },
+      select: { id: true, sourceUrl: true },
+      take: 200,
+    });
+    await mapLimit(legacy, 8, async (o) => {
+      if (!isSearchRedirect(o.sourceUrl) || timeLeft() < 25000) return;
+      const real = await resolveLink(o.sourceUrl);
+      if (real === o.sourceUrl) return;
+      const key = normalizeUrl(real);
+      const site = siteOf(real);
+      const taken = key && (await prisma.discoveryOpportunity.findUnique({ where: { urlKey: key }, select: { id: true } }));
+      await prisma.discoveryOpportunity.update({
+        where: { id: o.id },
+        data: taken
+          ? { sourceUrl: real.slice(0, 1000), sourceSite: site, status: "DUPLICATE", duplicateOfId: taken.id }
+          : isBlockedSite(site)
+          ? { sourceUrl: real.slice(0, 1000), urlKey: key, sourceSite: site, status: "REJECTED", kind: "IRRELEVANT", aiReason: "Directory, job board or video site." }
+          : { sourceUrl: real.slice(0, 1000), urlKey: key, sourceSite: site },
+      });
+    });
+
+    // 6. Sort everything PENDING (this run's and any left over), oldest first.
     const slugs = [...new Set(TRADES.map((t) => t.slug))];
     const cats = await prisma.category.findMany({ where: { slug: { in: slugs } }, select: { id: true, slug: true } });
     const catBySlug = Object.fromEntries(cats.map((c) => [c.slug, c.id]));
@@ -271,8 +314,9 @@ export async function runDiscovery({ trigger }) {
     const chunks = [];
     for (let i = 0; i < pending.length; i += AI_CHUNK) chunks.push(pending.slice(i, i + AI_CHUNK));
 
+    let aiKeyRejected = false;
     await mapLimit(chunks, AI_CONCURRENCY, async (chunk) => {
-      if (timeLeft() < 12000) return;
+      if (timeLeft() < 12000 || aiKeyRejected) return;
       try {
         const { items, usage, note } = await classify(chunk, settings.model, slugs);
         stat.aiCalls += 1;
@@ -304,9 +348,16 @@ export async function runDiscovery({ trigger }) {
           else if (status === "REJECTED") stat.rejectedCount += 1;
         }
       } catch (e) {
+        // A bad key fails every batch the same way: say so once, plainly.
+        if (e?.status === 401 || e?.status === 403) {
+          if (!aiKeyRejected) log(`AI key rejected (${e.status}): check ANTHROPIC_API_KEY on Vercel, then redeploy.`);
+          aiKeyRejected = true;
+          return;
+        }
         log(`AI batch failed: ${e?.status || ""} ${String(e?.message || e).slice(0, 160)}`);
       }
     });
+    if (aiKeyRejected) error = "Anthropic rejected the API key (invalid x-api-key). Fix ANTHROPIC_API_KEY on Vercel and redeploy.";
     const left = await prisma.discoveryOpportunity.count({ where: { status: "PENDING" } });
     if (left) log(`${left} result(s) left to sort next run`);
   } catch (e) {

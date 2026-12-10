@@ -135,3 +135,12 @@ test("AI schema is closed (structured outputs need additionalProperties: false)"
   const req = AI_SCHEMA.properties.items.items.required;
   for (const k of Object.keys(AI_SCHEMA.properties.items.items.properties)) assert.ok(req.includes(k), k);
 });
+
+test("Google redirect links are recognised so they can be resolved", async () => {
+  const { isSearchRedirect } = await import("../src/lib/discovery-rules.js");
+  assert.equal(isSearchRedirect("https://www.google.com/goto?url=CAESgwEB"), true);
+  assert.equal(isSearchRedirect("https://www.google.com.ng/url?q=https://x.com"), true);
+  assert.equal(isSearchRedirect("https://www.google.com/maps/place/x"), false);
+  assert.equal(isSearchRedirect("https://www.facebook.com/groups/1/posts/2"), false);
+  assert.equal(isSearchRedirect("nonsense"), false);
+});
