@@ -83,6 +83,17 @@ export async function POST(request) {
     include: { category: true },
   });
 
+  // Posted through a Discovery Centre invite: the poster has now confirmed their
+  // own request. Loaded only when needed; never fails the post.
+  if (body.opp) {
+    try {
+      const { confirmOpportunity } = await import("@/lib/discovery");
+      await confirmOpportunity(body.opp, job.id);
+    } catch (e) {
+      console.error("[discovery] confirm skipped", e);
+    }
+  }
+
   if (screen.hold) {
     track("job_held", { jobId: job.id, reason: screen.reason });
     await alertHeldPost(job, user, holdReasonText(screen.reason)).catch(() => {});

@@ -141,6 +141,7 @@ export default async function AdminPage() {
           <a href="/admin/orders" className="btn-primary">Done-for-you orders</a>
           <a href="/admin/artisans" className="btn-outline">Verify / suspend artisans</a>
           <a href="/admin/post-job" className="btn-outline">Post a job for a customer</a>
+          <a href="/admin/discovery" className="btn-outline">AI Job Discovery</a>
           <AdminLogout />
         </div>
       </div>

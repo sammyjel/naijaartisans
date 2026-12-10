@@ -77,7 +77,9 @@ function PostJobForm() {
       const res = await fetch("/api/jobs", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(form),
+        // ?opp= comes from a Discovery Centre invite: posting through it is the
+        // poster confirming their own request (lib/discovery.js).
+        body: JSON.stringify({ ...form, opp: params.get("opp") || undefined }),
       });
       const data = await res.json();
       if (!res.ok) {

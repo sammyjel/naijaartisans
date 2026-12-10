@@ -608,3 +608,83 @@ model Lead {
   @@index([side])
   @@index([createdAt])
 }
+
+// ── AI Job Discovery Centre (stage 1 pilot, 2026-12-10) ─────────────────────
+// Public posts found by search, sorted by AI. Kept apart from JobRequest on
+// purpose: finding a post is not permission to publish it. Plain id columns
+// (no relations) so no existing model changes. See src/lib/discovery*.js and
+// docs/migrations/2026-12-10-discovery.sql.
+
+model DiscoveryOpportunity {
+  id            String    @id @default(cuid())
+  sourceUrl     String
+  /// Normalised URL: the same page is never stored twice.
+  urlKey        String    @unique
+  sourceSite    String
+  searchTitle   String
+  snippet       String
+  /// Hash of the normalised text: the same post on two URLs is a DUPLICATE.
+  contentHash   String
+  query         String
+  /// REQUEST | ADVERT | DISCUSSION | IRRELEVANT | UNREVIEWED
+  kind          String    @default("UNREVIEWED")
+  /// PENDING (awaiting AI) | NEW | DUPLICATE | REJECTED | EXPIRED | INVITED | CONFIRMED
+  status        String    @default("NEW")
+  title         String?
+  description   String?
+  categoryId    String?
+  state         String?
+  city          String?
+  area          String?
+  postedAt      DateTime?
+  postedAtText  String?
+  confidence    Float?
+  aiReason      String?
+  aiModel       String?
+  duplicateOfId String?
+  inviteToken   String?   @unique
+  invitedAt     DateTime?
+  confirmedAt   DateTime?
+  jobRequestId  String?
+  runId         String?
+  discoveredAt  DateTime  @default(now())
+  updatedAt     DateTime  @default(now()) @updatedAt
+
+  @@index([status])
+  @@index([kind])
+  @@index([discoveredAt])
+  @@index([contentHash])
+  @@index([city])
+  @@index([categoryId])
+}
+
+model DiscoveryRun {
+  id             String    @id @default(cuid())
+  /// schedule | manual
+  trigger        String
+  /// RUNNING | OK | PARTIAL | FAILED | SKIPPED
+  status         String    @default("RUNNING")
+  startedAt      DateTime  @default(now())
+  finishedAt     DateTime?
+  queries        Int       @default(0)
+  searchCalls    Int       @default(0)
+  results        Int       @default(0)
+  newCount       Int       @default(0)
+  duplicateCount Int       @default(0)
+  rejectedCount  Int       @default(0)
+  seenAgain      Int       @default(0)
+  aiCalls        Int       @default(0)
+  inputTokens    Int       @default(0)
+  outputTokens   Int       @default(0)
+  costUsd        Float     @default(0)
+  log            String    @default("")
+  error          String?
+
+  @@index([startedAt])
+}
+
+model DiscoverySetting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @default(now()) @updatedAt
+}
